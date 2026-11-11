@@ -146,9 +146,12 @@ pub trait DynHardware: DynClone + DynPicker<Data> + DynPicker<ImageData> + DynPi
     fn share(&self, data: &Data);
     fn set_clipboard(&self, data: &Data);
     fn get_clipboard(&self) -> Option<Data>;
+    fn set_clipboard_with_format(&self, data: &Data, _format: &str, _bytes: &[u8]) {self.set_clipboard(data)}
+    fn clipboard_format(&self, _format: &str) -> Option<Vec<u8>> {None}
     fn set_cache(&self, key: &str, data: &Data) -> Result<(), String>;
     fn get_cache(&self, key: &str) -> Option<Data>;
     fn trigger_haptic(&self);
+    fn listen_app_links(&self, receive: std::rc::Rc<dyn Fn(&str) -> bool>) -> bool;
 }
 clone_trait_object!(DynHardware);
 
@@ -192,9 +195,13 @@ pub trait Hardware: Clone + 'static + Picker<Data> + Picker<ImageData> + Picker<
     fn share(&self, data: &Data);
     fn set_clipboard(&self, data: &Data);
     fn get_clipboard(&self) -> Option<Data>;
+    fn set_clipboard_with_format(&self, data: &Data, _format: &str, _bytes: &[u8]) {self.set_clipboard(data)}
+    fn clipboard_format(&self, _format: &str) -> Option<Vec<u8>> {None}
     fn set_cache(&self, key: &str, data: &Data) -> Result<(), String>;
     fn get_cache(&self, key: &str) -> Option<Data>;
     fn trigger_haptic(&self);
+    /// Returns false when this backend does not support incoming app links.
+    fn listen_app_links(&self, _receive: std::rc::Rc<dyn Fn(&str) -> bool>) -> bool {false}
 }
 impl<H: Hardware> DynHardware for H {
     fn keyboard(&self) -> crate::hardware::Keyboard {Hardware::keyboard(self)}
@@ -205,7 +212,14 @@ impl<H: Hardware> DynHardware for H {
     fn share(&self, data: &Data) {Hardware::share(self, data)}
     fn set_clipboard(&self, data: &Data) {Hardware::set_clipboard(self, data)}
     fn get_clipboard(&self) -> Option<Data> {Hardware::get_clipboard(self)}
+    fn set_clipboard_with_format(&self, data: &Data, format: &str, bytes: &[u8]) {
+        Hardware::set_clipboard_with_format(self, data, format, bytes)
+    }
+    fn clipboard_format(&self, format: &str) -> Option<Vec<u8>> {Hardware::clipboard_format(self, format)}
     fn set_cache(&self, key: &str, data: &Data) -> Result<(), String> {Hardware::set_cache(self, key, data)}
     fn get_cache(&self, key: &str) -> Option<Data> {Hardware::get_cache(self, key)}
     fn trigger_haptic(&self) {Hardware::trigger_haptic(self)}
+    fn listen_app_links(&self, receive: std::rc::Rc<dyn Fn(&str) -> bool>) -> bool {
+        Hardware::listen_app_links(self, receive)
+    }
 }

@@ -64,9 +64,18 @@ impl Hardware {
     pub fn share(&self, data: &Data) {self.0.share(data)}
     pub fn set_clipboard(&self, data: &Data) {self.0.set_clipboard(data)}
     pub fn get_clipboard(&self) -> Option<Data> {self.0.get_clipboard()}
+    /// Copy a standard representation together with an application-defined format.
+    pub fn set_clipboard_with_format(&self, data: &Data, format: &str, bytes: &[u8]) {
+        self.0.set_clipboard_with_format(data, format, bytes)
+    }
+    pub fn clipboard_format(&self, format: &str) -> Option<Vec<u8>> {self.0.clipboard_format(format)}
     pub fn set_cache(&self, key: &str, data: &Data) -> Result<(), String> {self.0.set_cache(key, data)}
     pub fn get_cache(&self, key: &str) -> Option<Data> {self.0.get_cache(key)}
     pub fn trigger_haptic(&self) {self.0.trigger_haptic()}
+    /// Attach the application's URL receiver, or return false when unavailable.
+    pub fn listen_app_links(&self, receive: impl Fn(&str) -> bool + 'static) -> bool {
+        self.0.listen_app_links(std::rc::Rc::new(receive))
+    }
 }
 
 /// Shared native keyboard control. Visibility follows the OS, independently of handle lifetime.
