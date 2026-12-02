@@ -57,6 +57,8 @@ impl Hardware {
     pub fn pick<T: Pickable>(&self) -> Picked<T> {T::pick(self)}
     /// Returns the shared native keyboard capability without showing it.
     pub fn keyboard(&self) -> Keyboard {self.0.keyboard()}
+    /// Optional native inference. Loading and predictions belong on a worker.
+    pub fn model_loader(&self) -> Option<ModelLoader> {self.0.model_loader()}
     pub fn player(&self, player: media::Player) -> Result<Player, String> {self.0.player(player)}
     pub fn start_camera(&self) -> Result<Camera, String> {self.0.start_camera()}
     pub fn start_microphone(&self) -> Result<Microphone, String> {self.0.start_microphone()}
@@ -75,6 +77,28 @@ impl Hardware {
     /// Attach the application's URL receiver, or return false when unavailable.
     pub fn listen_app_links(&self, receive: impl Fn(&str) -> bool + 'static) -> bool {
         self.0.listen_app_links(std::rc::Rc::new(receive))
+    }
+}
+
+/// Thread-safe native model factory. Files are relative to the named package;
+/// for a single model, supply a file with the same name as `source`.
+#[derive(Clone)]
+pub struct ModelLoader(std::sync::Arc<dyn traits::ModelLoader>);
+impl ModelLoader {
+    pub fn new<L: traits::ModelLoader>(loader: L) -> Self {Self(std::sync::Arc::new(loader))}
+    pub fn load(&self, source: &str, files: Vec<(String, std::sync::Arc<[u8]>)>) -> Result<Model, String> {
+        self.0.load(source, files)
+    }
+}
+
+/// A reusable native model. Each call supplies one named float tensor and reads
+/// one named float output; native implementations own their synchronization.
+#[derive(Clone)]
+pub struct Model(std::sync::Arc<dyn traits::Model>);
+impl Model {
+    pub fn new<M: traits::Model>(model: M) -> Self {Self(std::sync::Arc::new(model))}
+    pub fn predict(&self, input: &str, shape: &[usize], values: &[f32], output: &str) -> Result<Vec<f32>, String> {
+        self.0.predict(input, shape, values, output)
     }
 }
 

@@ -134,11 +134,20 @@ pub trait DynPicked<T: Clone + 'static> {
     fn get(&mut self) -> LocalBoxFuture<'_, PickResult<T>>;
 }
 
+pub trait ModelLoader: Send + Sync + 'static {
+    fn load(&self, source: &str, files: Vec<(String, std::sync::Arc<[u8]>)>) -> Result<crate::hardware::Model, String>;
+}
+
+pub trait Model: Send + Sync + 'static {
+    fn predict(&self, input: &str, shape: &[usize], values: &[f32], output: &str) -> Result<Vec<f32>, String>;
+}
+
 pub trait DynHardware: DynClone + DynPicker<Data> + DynPicker<ImageData> + DynPicker<MediaData>
     + DynPicker<Visual> + DynPicker<Video> + DynPicker<Audio> + DynPicker<PathBuf>
     + DynPicker<Vec<Data>> + DynPicker<Vec<ImageData>> + DynPicker<Vec<MediaData>>
     + DynPicker<Vec<Visual>> + DynPicker<Vec<Video>> + DynPicker<Vec<Audio>> + DynPicker<Vec<PathBuf>> {
     fn keyboard(&self) -> crate::hardware::Keyboard;
+    fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {None}
     fn player(&self, player: media::Player) -> Result<PlayerData, String>;
     fn start_camera(&self) -> Result<Camera, String>;
     fn start_microphone(&self) -> Result<Microphone, String>;
@@ -188,6 +197,7 @@ pub trait Hardware: Clone + 'static + Picker<Data> + Picker<ImageData> + Picker<
     + Picker<Vec<Data>> + Picker<Vec<ImageData>> + Picker<Vec<MediaData>>
     + Picker<Vec<Visual>> + Picker<Vec<Video>> + Picker<Vec<Audio>> + Picker<Vec<PathBuf>> {
     fn keyboard(&self) -> crate::hardware::Keyboard;
+    fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {None}
     fn player(&self, player: media::Player) -> Result<PlayerData, String>;
     fn start_camera(&self) -> Result<Camera, String>;
     fn start_microphone(&self) -> Result<Microphone, String>;
@@ -205,6 +215,7 @@ pub trait Hardware: Clone + 'static + Picker<Data> + Picker<ImageData> + Picker<
 }
 impl<H: Hardware> DynHardware for H {
     fn keyboard(&self) -> crate::hardware::Keyboard {Hardware::keyboard(self)}
+    fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {Hardware::model_loader(self)}
     fn player(&self, player: media::Player) -> Result<PlayerData, String> {Hardware::player(self, player)}
     fn start_camera(&self) -> Result<Camera, String> {Hardware::start_camera(self)}
     fn start_microphone(&self) -> Result<Microphone, String> {Hardware::start_microphone(self)}

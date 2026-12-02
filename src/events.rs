@@ -47,7 +47,12 @@ pub enum KeyboardState { Pressed, Repeated, Released }
 pub enum MouseButton { Left, Right, Middle }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MouseState { Pressed(MouseButton), Released(MouseButton), Scroll(f32, f32), Moved }
+pub enum MouseState {
+    Pressed(MouseButton), Released(MouseButton), Scroll(f32, f32), Moved,
+    /// A native scroll recognizer has already distinguished this gesture from a tap.
+    ScrollStarted,
+    ScrollEnded,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MouseEvent {
