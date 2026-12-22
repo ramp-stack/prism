@@ -1,2 +1,2 @@
-pub use air::live::service::{Key, Service, ServiceInit};
-pub use air_server::ContractDelivery;
+pub use air_live::ContractDelivery;
+pub use air_live::service::{Key, Service, ServiceInit};

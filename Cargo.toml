@@ -25,6 +25,7 @@ futures = {version = "0.3.34", default-features = false, features = ["std"]}
 fastrand = "2"
 
 air = {version = "4.0.1"}
+air_live = {git = "https://github.com/EllaCouch20/air_live"}
 
 serde = {version = "1", features = ["derive"]}
 

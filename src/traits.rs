@@ -11,7 +11,7 @@ use crate::hardware::{
     Media as MediaData, Microphone, PickResult, PlaybackMode, Player as PlayerData, Video, Visual,
 };
 
-pub use air::live::traits::{
+pub use air_live::traits::{
     Air, ContractUpdate, DynAir, DynContract, DynInstance, DynInstances, DynPending,
     DynRef, DynService, Resolver, Update,
 };
