@@ -1,3 +1,5 @@
+use std::{any::{Any, TypeId}, cell::RefCell, collections::HashMap};
+
 extern crate self as prism;
 
 pub mod drawable;
@@ -42,13 +44,27 @@ pub struct Context {
     /// Full-window fill drawn behind safe-area content. Transparent by default.
     pub background: Color,
     events: Events,
+    resources: RefCell<HashMap<TypeId, Box<dyn Any>>>,
 }
 impl Context {
     pub fn new<H: traits::Hardware>(hardware: H, air: air::Air, window: Window) -> Self {
         Self {
             hardware: hardware::Hardware::new(hardware), air, window,
             background: Color::transparent(), events: Events::new(),
+            resources: RefCell::default(),
         }
+    }
+
+    pub fn resource<T: Clone + 'static>(&self) -> Option<T> {
+        self.resources.borrow().get(&TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref::<T>()).cloned()
+    }
+    pub fn resource_or_default<T: Default + Clone + 'static>(&self) -> T {
+        self.resources.borrow_mut().entry(TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default())).downcast_ref::<T>().unwrap().clone()
+    }
+    pub fn set_resource<T: 'static>(&mut self, value: T) {
+        self.resources.get_mut().insert(TypeId::of::<T>(), Box::new(value));
     }
 
     pub fn emit<E: Event>(&mut self, event: E) {self.events.push_back(Box::new(event));}

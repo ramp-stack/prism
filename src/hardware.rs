@@ -16,6 +16,45 @@ pub type PickResult<T> = Result<T, Cancelled>;
 #[derive(Clone, Debug)]
 pub enum Data {Text(String), Image(Image), Media(Media), File(PathBuf)}
 
+impl TryFrom<Data> for String {
+    type Error = Data;
+    fn try_from(data: Data) -> Result<String, Data> {
+        match data {Data::Text(value) => Ok(value), other => Err(other)}
+    }
+}
+
+impl Data {
+    /// Preserve encoded media, including animation and audio, for native sharing.
+    pub fn encoded_media(bytes: &[u8]) -> Result<Data, String> {
+        let extension = if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {"gif"}
+            else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {"png"}
+            else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {"jpg"}
+            else if bytes.get(4..8) == Some(b"ftyp") {"mp4"}
+            else {return Err("This media format cannot be shared.".into());};
+        // Share sheets may read after the initiating page closes. Keep the file
+        // in the system temporary directory rather than tying it to that page.
+        let path = std::env::temp_dir().join(format!("media-{:032x}.{extension}", fastrand::u128(..)));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+            .map_err(|error| error.to_string())?;
+        std::io::Write::write_all(&mut file, bytes).map_err(|error| error.to_string())?;
+        Ok(Data::File(path))
+    }
+}
+
+
+#[derive(Clone, Debug)]
+pub struct DeviceContact {
+    pub identifier: String,
+    pub name: String,
+    pub image: Option<Image>,
+    pub phones: Vec<(String, String)>,
+    pub emails: Vec<(String, String)>,
+    pub addresses: Vec<(String, String)>,
+    /// Day and month, without a year.
+    pub birthday: Option<(u8, u8)>,
+    pub details: Vec<(String, String)>,
+}
+
 /// Video selections retain both tracks; typed `Video` selections contain only images.
 #[derive(Clone, Debug)]
 pub enum Visual {Image(Image), Video(Media)}
@@ -48,12 +87,20 @@ macro_rules! pickable {
         pickable!(@item Vec<$item>);
     )*};
 }
-pickable!(Data, Image, Media, Visual, Video, Audio, PathBuf);
+pickable!(Data, Image, Media, Visual, Video, Audio, PathBuf, DeviceContact);
 
 #[derive(Clone)]
 pub struct Hardware(Box<dyn traits::DynHardware>);
 impl Hardware {
     pub fn new<H: traits::Hardware>(hardware: H) -> Self {Self(Box::new(hardware))}
+    pub fn downcast_ref<H: traits::Hardware>(&self) -> Option<&H> {
+        (self.0.as_ref() as &dyn std::any::Any).downcast_ref()
+    }
+    pub fn contacts_available(&self) -> bool {self.0.contacts_available()}
+    /// Reads all contacts the user has allowed this app to access.
+    pub async fn all_contacts(&self) -> Result<Vec<DeviceContact>, String> {
+        self.0.all_contacts().await
+    }
     pub fn pick<T: Pickable>(&self) -> Picked<T> {T::pick(self)}
     /// Returns the shared native keyboard capability without showing it.
     pub fn keyboard(&self) -> Keyboard {self.0.keyboard()}
@@ -126,6 +173,15 @@ pub struct Camera {
 impl Camera {
     pub fn new<C: traits::Capture<VideoFrame>>(capture: C) -> Self {Self {capture: Box::new(capture)}}
     pub async fn next(&mut self) -> Option<VideoFrame> {self.capture.next().await}
+    pub async fn latest(&mut self) -> Option<VideoFrame> {
+        let mut frame = self.next().await?;
+        for _ in 0..8 {
+            match crate::events::ChangeHandler::ready(self.next()) {
+                Some(Some(next)) => frame = next, _ => break,
+            }
+        }
+        Some(frame)
+    }
     pub fn error(&self) -> Option<String> {self.capture.error()}
 }
 impl Debug for Camera {
@@ -180,9 +236,12 @@ impl<T: Pickable> Clone for Picked<T> {
 #[derive(Clone, Debug)]
 pub struct Player {
     playback: Box<dyn traits::Player>,
+    observed: Option<Frame>,
 }
 impl Player {
-    pub fn new<P: traits::Player>(playback: P) -> Self {Self {playback: Box::new(playback)}}
+    pub fn new<P: traits::Player>(playback: P) -> Self {
+        Player {playback: Box::new(playback), observed: None}
+    }
     pub fn has_video(&self) -> bool {self.playback.has_video()}
     pub fn set_mode(&self, mode: PlaybackMode) {self.playback.set_mode(mode)}
     pub fn mode(&self) -> PlaybackMode {self.playback.mode()}
@@ -201,4 +260,16 @@ impl Player {
     pub fn frame(&self) -> Frame {self.playback.frame()}
     /// Wait for the next queued update without loading or resetting the snapshot baseline.
     pub async fn next(&mut self) -> Frame {self.playback.next().await}
+    pub async fn next_frame(&mut self) -> Frame {
+        let mut frame = if self.observed.is_none() {self.frame()} else {self.next().await};
+        while self.observed.as_ref().is_some_and(|shown| {
+            shown.video.as_ref().map(std::sync::Arc::as_ptr) == frame.video.as_ref().map(std::sync::Arc::as_ptr)
+                && shown.position == frame.position && shown.duration == frame.duration
+                && shown.playing == frame.playing && shown.speed == frame.speed && shown.volume == frame.volume
+        }) {
+            frame = self.next().await;
+        }
+        self.observed = Some(frame.clone());
+        frame
+    }
 }

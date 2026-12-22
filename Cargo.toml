@@ -10,6 +10,10 @@ documentation = "https://docs.rs/prism2"
 exclude = ["**/.DS_Store", ".idea/**"]
 
 [dependencies]
+air_server = "2.0.1"
+serde_json = "1"
+log = "0.4"
+tokio = {version = "1", features = ["macros", "time"]}
 downcast-rs = "2.0.2"
 prism_proc = {version = "3.0.0"}
 media = {package = "media2", version = "0.1.1"}

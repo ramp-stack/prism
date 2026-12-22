@@ -12,7 +12,7 @@ use std::ops::{Deref, DerefMut};
 use crate::Context;
 use crate::events::{
     ChangeHandler, ChildEvent, DynEvent, EventHandler, ListenCallback, ListenFuture,
-    MouseButton, MouseEvent, MouseState,
+    MediaEvent, MouseButton, MouseEvent, MouseState,
 };
 use crate::hardware::{Image, Player};
 
@@ -50,6 +50,26 @@ pub trait Component: Clone + Debug + 'static {
     fn layout(&mut self) -> &mut dyn Layout;
     fn listen(&mut self) -> ListenFuture<'_, Self>;
 
+    fn viewport(&mut self, layout: &LayoutTree, offset: Offset, bound: Rect) {
+        for ((child_offset, branch), child) in layout.1.iter().zip(self.children_mut()) {
+            let offset = (offset.0 + child_offset.0, offset.1 + child_offset.1);
+            let left = bound.0.max(offset.0);
+            let top = bound.1.max(offset.1);
+            let bound = (
+                left, top, ((bound.0 + bound.2).min(offset.0 + branch.0.0) - left).max(0.0),
+                ((bound.1 + bound.3).min(offset.1 + branch.0.1) - top).max(0.0),
+            );
+            child.viewport(branch, offset, bound);
+        }
+    }
+
+    fn retain(&mut self, ctx: &mut Context, old: &dyn Drawable) {
+        let Some(old) = old.downcast_ref::<Self>() else {return;};
+        for (child, old) in self.children_mut().into_iter().zip(old.children()) {
+            child.retain(ctx, old);
+        }
+    }
+
     fn dispatch_event(&mut self, ctx: &mut Context, event: Box<dyn DynEvent>) -> Vec<Box<dyn DynEvent>> {
         EventHandler::dispatch(self, ctx, event)
     }
@@ -74,6 +94,10 @@ impl<C: Component> Drawable for C {
             .map(|(Area {offset, size}, child)| (offset, child.layout(size))).collect())
     }
 
+    fn viewport(&mut self, layout: &LayoutTree, offset: Offset, bound: Rect) {
+        Component::viewport(self, layout, offset, bound);
+    }
+
     fn draw(&self, sized: &LayoutTree, poffset: Offset, bound: Rect) -> Vec<Instruction> {
         sized.1.iter().zip(self.children()).flat_map(|((offset, branch), child)| {
             let size = branch.0;
@@ -91,6 +115,13 @@ impl<C: Component> Drawable for C {
     }
 
     fn event(&mut self, ctx: &mut Context, sized: &LayoutTree, event: Box<dyn DynEvent>) {
+        // Addressed state updates must reach controls before their first layout.
+        let unlaid;
+        let sized = if sized.1.is_empty() {
+            unlaid = LayoutTree(sized.0, self.children().iter()
+                .map(|_| ((0.0, 0.0), LayoutTree::default())).collect());
+            &unlaid
+        } else {sized};
         let areas: Vec<_> = sized.1.iter()
             .map(|(offset, branch)| Area {offset: *offset, size: branch.0}).collect();
         for event in Component::dispatch_event(self, ctx, event) {
@@ -103,6 +134,10 @@ impl<C: Component> Drawable for C {
                 if let Some(event) = event {child.event(ctx, branch, event);}
             }
         }
+    }
+
+    fn retain(&mut self, ctx: &mut Context, old: &dyn Drawable) {
+        Component::retain(self, ctx, old);
     }
 
     fn changed(&mut self) -> ListenFuture<'_> {
@@ -121,8 +156,10 @@ pub trait Drawable: DynClone + Debug + Any + Downcast {
     fn request_width(&mut self) -> (f32, f32);
     fn request_height(&mut self, width: f32) -> (f32, f32);
     fn layout(&mut self, size: Size) -> LayoutTree {LayoutTree(size, vec![])}
+    fn viewport(&mut self, _layout: &LayoutTree, _offset: Offset, _bound: Rect) {}
     fn draw(&self, layout: &LayoutTree, offset: Offset, bound: Rect) -> Vec<Instruction>;
     fn event(&mut self, _ctx: &mut Context, _sized: &LayoutTree, _event: Box<dyn DynEvent>) {}
+    fn retain(&mut self, _ctx: &mut Context, _old: &dyn Drawable) {}
 
     fn changed(&mut self) -> ListenFuture<'_> {Box::pin(std::future::pending())}
 }
@@ -136,11 +173,18 @@ impl Drawable for Box<dyn Drawable> {
         Drawable::request_height(&mut **self, width)
     }
     fn layout(&mut self, size: Size) -> LayoutTree {Drawable::layout(&mut **self, size)}
+    fn viewport(&mut self, layout: &LayoutTree, offset: Offset, bound: Rect) {
+        Drawable::viewport(&mut **self, layout, offset, bound)
+    }
     fn draw(&self, sized: &LayoutTree, offset: Offset, bound: Rect) -> Vec<Instruction> {
         Drawable::draw(&**self, sized, offset, bound)
     }
     fn event(&mut self, ctx: &mut Context, sized: &LayoutTree, event: Box<dyn DynEvent>) {
         Drawable::event(&mut **self, ctx, sized, event)
+    }
+    fn retain(&mut self, ctx: &mut Context, old: &dyn Drawable) {
+        let old = old.downcast_ref::<Box<dyn Drawable>>().map_or(old, |old| old.as_ref());
+        Drawable::retain(&mut **self, ctx, old)
     }
 
     fn changed(&mut self) -> ListenFuture<'_> {
@@ -218,7 +262,8 @@ impl Drawable for Player {
         self.frame().video.map_or_else(Vec::new, |frame| frame.image.draw(layout, offset, bound))
     }
     fn event(&mut self, _ctx: &mut Context, _layout: &LayoutTree, event: Box<dyn DynEvent>) {
-        if let Some(MouseEvent {position: Some(_), state: MouseState::Pressed(MouseButton::Left)}) =
+        if matches!(event.downcast_ref::<MediaEvent>(), Some(MediaEvent::Pause)) {self.stop();}
+        else if let Some(MouseEvent {position: Some(_), state: MouseState::Pressed(MouseButton::Left)}) =
             event.downcast_ref() {
             if self.is_playing() {self.stop();} else {self.start();}
         }
@@ -226,7 +271,7 @@ impl Drawable for Player {
 
     fn changed(&mut self) -> ListenFuture<'_> {
         Box::pin(async move {
-            self.next().await;
+            self.next_frame().await;
             Box::new(|_: &mut dyn Any, _: &mut Context| {}) as ListenCallback
         })
     }

@@ -8,7 +8,10 @@ pub use prism_proc::{on_change, on_event};
 
 use std::any::{Any, TypeId};
 use std::fmt::Debug;
+use std::future::{Future, poll_fn};
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 
 use crate::{Context, Window};
@@ -49,9 +52,15 @@ pub enum MouseButton { Left, Right, Middle }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MouseState {
     Pressed(MouseButton), Released(MouseButton), Scroll(f32, f32), Moved,
+    /// Inertial movement after a touch drag has ended.
+    ScrollMomentum(f32, f32),
     /// A native scroll recognizer has already distinguished this gesture from a tap.
     ScrollStarted,
     ScrollEnded,
+    ZoomStarted,
+    /// Multiplicative change from the preceding gesture update.
+    Zoom(f32),
+    ZoomEnded,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,6 +219,25 @@ inventory::collect!(EventHandler);
 
 pub struct ChangeHandler;
 impl ChangeHandler {
+    pub async fn wait<T, F: Future<Output = T> + Unpin>(pending: &mut Vec<F>) -> Option<T> {
+        poll_fn(|ctx| {
+            if pending.is_empty() {return Poll::Ready(None);}
+            for index in 0..pending.len() {
+                if let Poll::Ready(result) = Pin::new(&mut pending[index]).poll(ctx) {
+                    drop(pending.swap_remove(index));
+                    return Poll::Ready(Some(result));
+                }
+            }
+            Poll::Pending
+        }).await
+    }
+
+    pub fn ready<T>(future: impl Future<Output = T>) -> Option<T> {
+        match std::pin::pin!(future).poll(&mut std::task::Context::from_waker(Waker::noop())) {
+            Poll::Ready(result) => Some(result), Poll::Pending => None,
+        }
+    }
+
     pub async fn select<T: ?Sized>(mut listeners: Vec<ListenFuture<'_, T>>) -> ListenCallback<T> {
         match listeners.len() {
             0 => return std::future::pending().await,

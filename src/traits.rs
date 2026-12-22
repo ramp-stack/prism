@@ -1,26 +1,20 @@
-use air::{Identity, Name, Response};
 use dyn_clone::{DynClone, clone_trait_object};
 pub use futures::future::BoxFuture;
 use futures::future::LocalBoxFuture;
 
-use std::any::Any;
-use std::collections::HashMap;
 use std::fmt::Debug;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
-use crate::air::{ContractType, Id, Request, Value};
 use crate::hardware::{
-    Audio, Camera, Capture as CaptureData, Data, Frame, Image as ImageData, Media as MediaData,
-    Microphone, PickResult, PlaybackMode, Player as PlayerData, Video, Visual,
+    Audio, Camera, Capture as CaptureData, Data, DeviceContact, Frame, Image as ImageData,
+    Media as MediaData, Microphone, PickResult, PlaybackMode, Player as PlayerData, Video, Visual,
 };
-use crate::service::{Key, Service, ServiceInit};
 
-pub type ContractUpdate = Update<Box<dyn DynPending>, Value>;
-
-#[derive(Clone, Debug)]
-pub enum Update<P, R> {Init, Pending(P), Confirmed(R)}
+pub use air::live::traits::{
+    Air, ContractUpdate, DynAir, DynContract, DynInstance, DynInstances, DynPending,
+    DynRef, DynService, Resolver, Update,
+};
 
 pub trait Keyboard: DynClone + 'static {
     fn show(&self, dismiss_padding: f32);
@@ -55,77 +49,6 @@ pub trait Player: DynClone + Debug + Send + Sync + 'static {
 }
 clone_trait_object!(Player);
 
-pub trait DynRef: Debug {
-    fn value(&self) -> &(dyn Any + Send + Sync);
-}
-
-pub trait DynInstances: DynClone + Debug + Send + Sync {
-    fn create(&self, init: Request) -> Box<dyn DynInstance>;
-    fn list(&self) -> HashMap<Id, Box<dyn DynInstance>>;
-    fn try_next(&mut self) -> Option<Box<dyn DynInstance>>;
-    fn next(&mut self) -> BoxFuture<'_, Box<dyn DynInstance>>;
-}
-clone_trait_object!(DynInstances);
-
-pub trait DynInstance: DynClone + Debug + Send + Sync {
-    fn id(&self) -> Id;
-    fn notify(&self, enabled: bool);
-    fn send(&mut self, message: Request) -> Box<dyn DynPending>;
-    fn share(&self, name: Name);
-    fn pending(&self) -> Box<dyn DynRef + '_>;
-    fn confirmed(&self) -> Option<Box<dyn DynRef + '_>>;
-    fn try_next(&mut self) -> Option<ContractUpdate>;
-    fn next(&mut self) -> BoxFuture<'_, ContractUpdate>;
-}
-clone_trait_object!(DynInstance);
-
-pub trait DynPending: DynClone + Debug + Send + Sync {
-    fn pending(&self) -> Box<dyn DynRef + '_>;
-    fn try_confirmed(&self) -> Option<Value>;
-    fn try_next(&mut self) -> Option<bool>;
-    fn next(&mut self) -> BoxFuture<'_, bool>;
-}
-clone_trait_object!(DynPending);
-
-/// Protocol adapter supplied by each contract's typed facade; execution stays in the backend.
-pub trait DynContract: DynClone + Debug + erased_serde::Serialize + Send + Sync {
-    fn id(&self) -> Id;
-    fn location(&self) -> air::Location;
-    fn subscription(&self) -> Option<(air::PublicKey, Name)>;
-    fn pending(&self) -> Option<&(dyn Any + Send + Sync)>;
-    fn confirmed(&self) -> Option<&(dyn Any + Send + Sync)>;
-    fn send(&mut self, message: Request) -> Value;
-    fn start(&mut self) -> air::Request;
-    fn request(&mut self) -> Option<air::Request>;
-    fn response<'a>(&'a mut self, resolver: &'a dyn Resolver, response: Response) -> BoxFuture<'a, air::Output<Value>>;
-}
-clone_trait_object!(DynContract);
-erased_serde::serialize_trait_object!(DynContract);
-
-pub trait Resolver: Send + Sync {
-    fn resolve(&self, name: Name, timestamp: Option<u64>) -> BoxFuture<'_, Arc<Identity>>;
-}
-
-pub trait DynService: Send {
-    fn run(&mut self) -> BoxFuture<'_, ()>;
-}
-impl<S: Service> DynService for S {
-    fn run(&mut self) -> BoxFuture<'_, ()> {
-        Box::pin(async move {
-            let predicate = self.predicate().await;
-            self.handle(predicate).await;
-        })
-    }
-}
-
-pub trait DynAir: DynClone + Send + Sync {
-    fn me(&self) -> Name;
-    fn instances(&self, contract: ContractType) -> Box<dyn DynInstances>;
-    fn start(&self, service: ServiceInit);
-    fn shutdown(&self, key: Key);
-}
-clone_trait_object!(DynAir);
-
 pub trait DynPicker<T: Clone + 'static> {
     fn pick(&self) -> Box<dyn DynPicked<T>>;
 }
@@ -142,10 +65,13 @@ pub trait Model: Send + Sync + 'static {
     fn predict(&self, input: &str, shape: &[usize], values: &[f32], output: &str) -> Result<Vec<f32>, String>;
 }
 
-pub trait DynHardware: DynClone + DynPicker<Data> + DynPicker<ImageData> + DynPicker<MediaData>
-    + DynPicker<Visual> + DynPicker<Video> + DynPicker<Audio> + DynPicker<PathBuf>
+pub trait DynHardware: std::any::Any + DynClone + DynPicker<Data> + DynPicker<ImageData> + DynPicker<MediaData>
+    + DynPicker<Visual> + DynPicker<Video> + DynPicker<Audio> + DynPicker<PathBuf> + DynPicker<DeviceContact>
     + DynPicker<Vec<Data>> + DynPicker<Vec<ImageData>> + DynPicker<Vec<MediaData>>
-    + DynPicker<Vec<Visual>> + DynPicker<Vec<Video>> + DynPicker<Vec<Audio>> + DynPicker<Vec<PathBuf>> {
+    + DynPicker<Vec<Visual>> + DynPicker<Vec<Video>> + DynPicker<Vec<Audio>> + DynPicker<Vec<PathBuf>>
+    + DynPicker<Vec<DeviceContact>> {
+    fn contacts_available(&self) -> bool;
+    fn all_contacts(&self) -> LocalBoxFuture<'_, Result<Vec<DeviceContact>, String>>;
     fn keyboard(&self) -> crate::hardware::Keyboard;
     fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {None}
     fn player(&self, player: media::Player) -> Result<PlayerData, String>;
@@ -164,19 +90,6 @@ pub trait DynHardware: DynClone + DynPicker<Data> + DynPicker<ImageData> + DynPi
 }
 clone_trait_object!(DynHardware);
 
-pub trait Air: Clone + Send + Sync + 'static {
-    fn me(&self) -> Name;
-    fn instances(&self, contract: ContractType) -> Box<dyn DynInstances>;
-    fn start(&self, service: ServiceInit);
-    fn shutdown(&self, key: Key);
-}
-impl<A: Air> DynAir for A {
-    fn me(&self) -> Name {Air::me(self)}
-    fn instances(&self, contract: ContractType) -> Box<dyn DynInstances> {Air::instances(self, contract)}
-    fn start(&self, service: ServiceInit) {Air::start(self, service)}
-    fn shutdown(&self, key: Key) {Air::shutdown(self, key)}
-}
-
 pub trait Picker<T: Clone + 'static> {
     type Picked: Picked<T>;
     fn pick(&self) -> Self::Picked;
@@ -193,9 +106,12 @@ impl<T: Clone + 'static, P: Picked<T>> DynPicked<T> for P {
 }
 
 pub trait Hardware: Clone + 'static + Picker<Data> + Picker<ImageData> + Picker<MediaData>
-    + Picker<Visual> + Picker<Video> + Picker<Audio> + Picker<PathBuf>
+    + Picker<Visual> + Picker<Video> + Picker<Audio> + Picker<PathBuf> + Picker<DeviceContact>
     + Picker<Vec<Data>> + Picker<Vec<ImageData>> + Picker<Vec<MediaData>>
-    + Picker<Vec<Visual>> + Picker<Vec<Video>> + Picker<Vec<Audio>> + Picker<Vec<PathBuf>> {
+    + Picker<Vec<Visual>> + Picker<Vec<Video>> + Picker<Vec<Audio>> + Picker<Vec<PathBuf>>
+    + Picker<Vec<DeviceContact>> {
+    fn contacts_available(&self) -> bool;
+    fn all_contacts(&self) -> impl Future<Output = Result<Vec<DeviceContact>, String>>;
     fn keyboard(&self) -> crate::hardware::Keyboard;
     fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {None}
     fn player(&self, player: media::Player) -> Result<PlayerData, String>;
@@ -214,6 +130,10 @@ pub trait Hardware: Clone + 'static + Picker<Data> + Picker<ImageData> + Picker<
     fn listen_app_links(&self, _receive: std::rc::Rc<dyn Fn(&str) -> bool>) -> bool {false}
 }
 impl<H: Hardware> DynHardware for H {
+    fn contacts_available(&self) -> bool {Hardware::contacts_available(self)}
+    fn all_contacts(&self) -> LocalBoxFuture<'_, Result<Vec<DeviceContact>, String>> {
+        Box::pin(Hardware::all_contacts(self))
+    }
     fn keyboard(&self) -> crate::hardware::Keyboard {Hardware::keyboard(self)}
     fn model_loader(&self) -> Option<crate::hardware::ModelLoader> {Hardware::model_loader(self)}
     fn player(&self, player: media::Player) -> Result<PlayerData, String> {Hardware::player(self, player)}
